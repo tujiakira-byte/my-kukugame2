@@ -1,0 +1,1950 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>九九100マス計算マスター</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js for Sound Effects -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- Canvas Confetti -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;900&display=swap" rel="stylesheet">
+
+    <!-- Firebase JS SDK for Online Versus Mode -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'kuku-100masu-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            apiKey: "AIzaSyDummyKeyForFallbackOnly",
+            authDomain: "dummy.firebaseapp.com",
+            projectId: "dummy-project",
+            storageBucket: "dummy.appspot.com",
+            messagingSenderId: "123456789",
+            appId: "1:123456789:web:abcdef"
+        };
+
+        try {
+            const app = initializeApp(firebaseConfig);
+            const auth = getAuth(app);
+            const db = getFirestore(app);
+
+            window.vsDb = db;
+            window.vsAuth = auth;
+            window.vsAppId = appId;
+            window.vsMethods = { doc, setDoc, getDoc, updateDoc, onSnapshot, collection };
+
+            let authPromise = null;
+
+            async function authenticateUser() {
+                if (!auth) return null;
+                if (auth.currentUser) return auth.currentUser;
+
+                try {
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        const userCredential = await signInWithCustomToken(auth, __initial_auth_token);
+                        return userCredential.user;
+                    }
+                } catch (err) {
+                    console.warn("signInWithCustomToken failed, attempting anonymous auth...", err);
+                }
+
+                try {
+                    const userCredential = await signInAnonymously(auth);
+                    return userCredential.user;
+                } catch (err) {
+                    console.error("signInAnonymously failed:", err);
+                    return null;
+                }
+            }
+
+            window.ensureVsAuth = async function() {
+                if (!auth) return null;
+                if (auth.currentUser) return auth.currentUser;
+
+                if (!authPromise) {
+                    authPromise = authenticateUser().finally(() => {
+                        authPromise = null;
+                    });
+                }
+                return await authPromise;
+            };
+
+            window.ensureVsAuth().catch(e => console.warn("Pre-auth background execution:", e));
+        } catch(e) {
+            console.warn("Firebase init skipped or failed", e);
+        }
+    </script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        rounded: ['"M PLUS Rounded 1c"', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+
+        .grid-cell-header {
+            background-color: #f1f5f9;
+            font-weight: 800;
+            text-align: center;
+            vertical-align: middle;
+            border: 1px solid #cbd5e1;
+            color: #334155;
+        }
+
+        .grid-cell-input {
+            border: 1px solid #cbd5e1;
+            text-align: center;
+            vertical-align: middle;
+            font-weight: 800;
+            transition: all 0.15s ease;
+            position: relative;
+            background-color: #ffffff;
+            cursor: pointer;
+        }
+
+        .grid-cell-input.active {
+            background-color: #e0e7ff !important;
+            border: 2.5px solid #4f46e5 !important;
+            z-index: 10;
+            box-shadow: 0 0 10px rgba(79, 70, 229, 0.4);
+        }
+
+        .grid-cell-input.correct {
+            background-color: #d1fae5;
+            color: #065f46;
+        }
+
+        .grid-cell-input.incorrect {
+            background-color: #fee2e2;
+            color: #991b1b;
+        }
+
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-4px); }
+            40%, 80% { transform: translateX(4px); }
+        }
+        .animate-shake {
+            animation: shake 0.3s ease-in-out;
+        }
+
+        @keyframes shine-sparkle {
+            0%, 100% { filter: drop-shadow(0 0 5px rgba(251, 191, 36, 0.6)); }
+            50% { filter: drop-shadow(0 0 20px rgba(251, 191, 36, 1)); }
+        }
+        .animate-shine {
+            animation: shine-sparkle 1.5s infinite ease-in-out;
+        }
+
+        @keyframes ray-spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .animate-ray-spin {
+            animation: ray-spin 12s linear infinite;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col justify-between overflow-x-hidden antialiased selection:bg-indigo-200">
+
+    <!-- ヘッダー -->
+    <header class="bg-indigo-600 text-white shadow-md py-3 px-4 sticky top-0 z-30">
+        <div class="max-w-4xl mx-auto flex items-center justify-between">
+            <div class="flex items-center space-x-2 cursor-pointer" id="headerLogo">
+                <span class="text-2xl">⚡</span>
+                <h1 class="text-xl md:text-2xl font-black tracking-wide">九九100マス計算</h1>
+            </div>
+            <div class="flex items-center space-x-2 sm:space-x-3">
+                <div class="bg-amber-400/20 border border-amber-300/40 text-amber-200 font-black px-2.5 py-1 rounded-full text-sm sm:text-base flex items-center space-x-1 shadow-inner" title="集めたキラキラコイン">
+                    <span class="text-lg animate-bounce">🪙</span>
+                    <span id="headerCoinCount" class="text-amber-300 font-mono">0</span>
+                    <span class="text-xs text-amber-200 font-bold hidden sm:inline">枚</span>
+                </div>
+                <button id="soundToggleBtn" class="bg-indigo-700 hover:bg-indigo-800 p-2 rounded-lg text-sm font-bold flex items-center space-x-1 transition">
+                    <span id="soundIcon">🔊</span>
+                    <span class="hidden sm:inline" id="soundLabel">音 ON</span>
+                </button>
+                <button id="historyBtn" class="bg-indigo-700 hover:bg-indigo-800 px-3 py-2 rounded-lg text-sm font-bold flex items-center space-x-1 transition">
+                    <span>🏆</span>
+                    <span class="hidden sm:inline">きろく</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- メインコンテンツエリア -->
+    <main class="flex-grow flex flex-col items-center justify-center p-2 sm:p-4 max-w-5xl mx-auto w-full">
+
+        <!-- スタート画面 -->
+        <div id="startScreen" class="w-full max-w-xl bg-white rounded-2xl shadow-xl p-6 md:p-8 my-auto transition-all">
+            <div class="text-center mb-6">
+                <span class="inline-block bg-indigo-100 text-indigo-700 text-xs sm:text-sm font-bold px-3 py-1 rounded-full mb-2">脳トレ ＆ 九九マスター</span>
+                <h2 class="text-2xl sm:text-3xl font-black text-slate-800">100マス計算ゲーム</h2>
+                <p class="text-slate-500 text-sm mt-1">縦と横の数をかけて、すばやくマスをうめよう！</p>
+            </div>
+
+            <div class="space-y-5">
+                <!-- プレイモード選択 -->
+                <div>
+                    <label class="block text-sm font-bold text-slate-700 mb-2">🎮 ゲームモード</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button type="button" id="gameTypeSoloBtn" class="game-type-btn border-2 border-indigo-600 bg-indigo-50 text-indigo-700 rounded-xl p-3 text-center font-bold transition">
+                            <div class="text-lg">👤 1人であそぶ</div>
+                            <div class="text-xs text-slate-500 font-normal">じぶんのタイムに挑戦</div>
+                        </button>
+                        <button type="button" id="gameTypeVsBtn" class="game-type-btn border-2 border-slate-200 text-slate-600 rounded-xl p-3 text-center font-bold transition">
+                            <div class="text-lg">⚔️ 友達と対戦</div>
+                            <div class="text-xs text-slate-500 font-normal">リアルタイム対戦！</div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 対戦設定パネル（対戦モード時のみ表示） -->
+                <div id="vsSetupPanel" class="hidden bg-gradient-to-r from-indigo-900 to-purple-900 text-white p-4 rounded-2xl shadow-inner space-y-3">
+                    <div class="text-center font-black text-amber-300 text-sm">⚔️ オンライン対戦ルーム</div>
+                    
+                    <div class="grid grid-cols-2 gap-2">
+                        <button id="createRoomBtn" class="bg-amber-400 hover:bg-amber-300 text-indigo-950 font-black py-2.5 rounded-xl text-sm transition shadow">
+                            🏠 へやをつくる
+                        </button>
+                        <button id="joinRoomBtn" class="bg-indigo-700 hover:bg-indigo-600 text-white font-bold py-2.5 rounded-xl text-sm transition shadow">
+                            🔑 へやにはいる
+                        </button>
+                    </div>
+
+                    <div class="text-center pt-1 border-t border-white/10">
+                        <button id="startAiVsBtn" class="text-xs text-indigo-200 hover:text-white underline font-bold">
+                            🤖 一人でAIと練習対戦したい場合はこちら
+                        </button>
+                    </div>
+
+                    <!-- 部屋番号入力フォーム -->
+                    <div id="joinInputBox" class="hidden bg-white/10 p-3 rounded-xl text-center space-y-2 border border-white/20">
+                        <div class="text-xs text-indigo-200">友達から教えてもらった合言葉（4桁）を入力</div>
+                        <div class="flex items-center space-x-2 max-w-xs mx-auto">
+                            <input type="number" id="roomCodeInput" maxlength="4" placeholder="1234" class="w-full py-2 px-3 rounded-lg text-slate-800 font-mono text-center text-xl font-bold focus:outline-none focus:ring-2 focus:ring-amber-400">
+                            <button id="confirmJoinRoomBtn" class="bg-emerald-500 hover:bg-emerald-400 text-white font-black px-4 py-2 rounded-lg text-sm whitespace-nowrap shadow">
+                                決定
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 部屋ステータス表示 -->
+                    <div id="roomStatusBox" class="hidden bg-white/10 p-3 rounded-xl text-center space-y-2 border border-white/20">
+                        <div class="text-xs text-indigo-200">合言葉（部屋番号）</div>
+                        <div class="flex items-center justify-center space-x-2">
+                            <div id="roomCodeDisplay" class="text-3xl font-black font-mono tracking-widest text-yellow-300">----</div>
+                            <button id="copyRoomCodeBtn" class="bg-white/20 hover:bg-white/30 text-xs px-2.5 py-1.5 rounded-lg text-white font-bold flex items-center space-x-1 transition active:scale-95" title="合言葉をコピー">
+                                📋 <span>コピー</span>
+                            </button>
+                        </div>
+                        <div id="roomMessage" class="text-xs font-bold text-indigo-100 animate-pulse">友達の参加をまっています...</div>
+                        <button id="startVsMatchBtn" class="w-full bg-emerald-500 hover:bg-emerald-400 text-white font-black py-2.5 rounded-xl text-base shadow hidden">
+                            🚀 対戦スタート！
+                        </button>
+                    </div>
+                </div>
+
+                <!-- マス数選択 -->
+                <div>
+                    <label class="block text-sm font-bold text-slate-700 mb-2">1. マス数（モード）を選ぶ</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button type="button" data-mode="81" class="mode-btn border-2 border-indigo-600 bg-indigo-50 text-indigo-700 rounded-xl p-3 text-center font-bold transition">
+                            <div class="text-lg">81マス</div>
+                            <div class="text-xs text-slate-500 font-normal">九九 (9 × 9)</div>
+                        </button>
+                        <button type="button" data-mode="100" class="mode-btn border-2 border-slate-200 text-slate-600 rounded-xl p-3 text-center font-bold transition">
+                            <div class="text-lg">100マス</div>
+                            <div class="text-xs text-slate-500 font-normal">10 × 10 (1〜10)</div>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 数字の並び順 -->
+                <div>
+                    <label class="block text-sm font-bold text-slate-700 mb-2">2. 数字のならび順</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button type="button" data-order="random" class="order-btn border-2 border-indigo-600 bg-indigo-50 text-indigo-700 rounded-xl p-2.5 text-center font-bold text-sm transition">
+                            🔀 ランダム（おすすめ）
+                        </button>
+                        <button type="button" data-order="sequential" class="order-btn border-2 border-slate-200 text-slate-600 rounded-xl p-2.5 text-center font-bold text-sm transition">
+                            🔢 じゅん番（1〜）
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 判定モード -->
+                <div>
+                    <label class="block text-sm font-bold text-slate-700 mb-2">3. こたえ合わせのタイミング</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button type="button" data-check="instant" class="check-btn border-2 border-indigo-600 bg-indigo-50 text-indigo-700 rounded-xl p-2.5 text-center font-bold text-sm transition">
+                            ⚡ すぐに判定
+                        </button>
+                        <button type="button" data-check="end" class="check-btn border-2 border-slate-200 text-slate-600 rounded-xl p-2.5 text-center font-bold text-sm transition">
+                            📝 さいごに一括判定
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 進む方向設定 -->
+                <div>
+                    <label class="block text-sm font-bold text-slate-700 mb-2">4. 入力後の移動方向</label>
+                    <div class="grid grid-cols-2 gap-3">
+                        <button type="button" data-dir="horizontal" class="dir-btn border-2 border-indigo-600 bg-indigo-50 text-indigo-700 rounded-xl p-2 text-center font-bold text-sm transition">
+                            ➡️ よこに進む
+                        </button>
+                        <button type="button" data-dir="vertical" class="dir-btn border-2 border-slate-200 text-slate-600 rounded-xl p-2 text-center font-bold text-sm transition">
+                            ⬇️ たてに進む
+                        </button>
+                    </div>
+                </div>
+
+                <!-- スタートボタン -->
+                <button id="startGameBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white font-black text-xl py-4 rounded-xl shadow-lg shadow-indigo-200 transform transition active:scale-95 flex items-center justify-center space-x-2 mt-4">
+                    <span>🚀 ゲームスタート！</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- ゲームプレイ画面 -->
+        <div id="gameScreen" class="w-full flex flex-col items-center hidden">
+            
+            <!-- リアルタイム対戦相手の進捗バー -->
+            <div id="vsProgressBarContainer" class="w-full max-w-2xl bg-gradient-to-r from-purple-900 to-indigo-900 text-white rounded-xl p-3 mb-3 shadow-lg border border-indigo-400/30 hidden">
+                <div class="flex items-center justify-between text-xs font-bold mb-1.5">
+                    <span class="flex items-center space-x-1">
+                        <span>👤 あなた</span>
+                        <span id="myVsProgressText" class="text-amber-300 font-mono">0/81</span>
+                    </span>
+                    <span class="text-amber-300 font-black flex items-center space-x-1">
+                        <span class="animate-pulse">⚔️</span>
+                        <span>リアルタイム対戦中</span>
+                        <span class="animate-pulse">⚔️</span>
+                    </span>
+                    <span class="flex items-center space-x-1">
+                        <span id="oppVsProgressText" class="text-rose-300 font-mono">0/81</span>
+                        <span>ライバル 🥊</span>
+                    </span>
+                </div>
+                <div class="space-y-2">
+                    <div class="relative w-full bg-slate-800 rounded-full h-3 overflow-hidden border border-amber-400/30">
+                        <div id="myVsProgressBar" class="bg-gradient-to-r from-amber-500 to-yellow-300 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                    <div class="relative w-full bg-slate-800 rounded-full h-3 overflow-hidden border border-rose-400/30">
+                        <div id="oppVsProgressBar" class="bg-gradient-to-r from-rose-500 to-pink-400 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ゲーム情報パネル -->
+            <div class="w-full max-w-2xl bg-white rounded-xl shadow-md p-3 mb-3 flex items-center justify-between">
+                <div class="flex items-center space-x-3 sm:space-x-4">
+                    <div class="bg-indigo-50 border border-indigo-100 rounded-lg px-3 py-1 text-center">
+                        <div class="text-[10px] font-bold text-indigo-500 uppercase tracking-wider">Time</div>
+                        <div id="timerDisplay" class="text-xl sm:text-2xl font-black text-indigo-700 font-mono">00:00.0</div>
+                    </div>
+                    <div class="bg-slate-50 border border-slate-200 rounded-lg px-3 py-1 text-center">
+                        <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Progress</div>
+                        <div class="text-lg sm:text-xl font-bold text-slate-700">
+                            <span id="progressFilled">0</span>/<span id="progressTotal">81</span>
+                        </div>
+                    </div>
+                    <div id="mistakeBadge" class="bg-rose-50 border border-rose-100 rounded-lg px-3 py-1 text-center hidden">
+                        <div class="text-[10px] font-bold text-rose-400 uppercase tracking-wider">ミス</div>
+                        <div id="mistakeCount" class="text-lg sm:text-xl font-bold text-rose-600">0</div>
+                    </div>
+                </div>
+
+                <div class="flex items-center space-x-2">
+                    <button id="giveUpBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold px-3 py-2 rounded-lg transition">
+                        ちゅうだん
+                    </button>
+                    <button id="finishBatchBtn" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg transition hidden shadow-sm">
+                        採点する！
+                    </button>
+                </div>
+            </div>
+
+            <!-- 計算ターゲット表示 -->
+            <div class="w-full max-w-2xl bg-indigo-900 text-white rounded-xl p-2.5 mb-3 flex items-center justify-between shadow-inner">
+                <div class="flex items-center space-x-2 font-black text-xl sm:text-2xl pl-2">
+                    <span id="targetRowVal" class="text-amber-300">?</span>
+                    <span class="text-indigo-300">×</span>
+                    <span id="targetColVal" class="text-amber-300">?</span>
+                    <span class="text-indigo-300">=</span>
+                    <span id="targetAnswerDisplay" class="text-white border-b-2 border-amber-400 min-w-[2.5rem] text-center inline-block">?</span>
+                </div>
+                <div class="text-xs text-indigo-200 font-bold pr-2 flex items-center space-x-2">
+                    <span id="dirIndicator">➡️ よこ移動</span>
+                </div>
+            </div>
+
+            <!-- 100マスボード領域 -->
+            <div class="w-full flex justify-center overflow-x-auto pb-2 custom-scrollbar">
+                <div id="gridContainer" class="bg-white p-2 rounded-xl shadow-lg border border-slate-200 inline-block">
+                    <!-- JSで動的に構築 -->
+                </div>
+            </div>
+
+            <!-- 画面内テンキー -->
+            <div class="w-full max-w-md bg-slate-200/90 backdrop-blur rounded-2xl p-2.5 mt-3 shadow-lg border border-slate-300">
+                <div class="grid grid-cols-4 gap-1.5 sm:gap-2">
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="1">1</button>
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="2">2</button>
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="3">3</button>
+                    <button class="keypad-btn bg-rose-100 hover:bg-rose-200 text-rose-700 text-sm font-bold py-3 rounded-xl shadow active:scale-95 transition" data-key="clear">クリア</button>
+
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="4">4</button>
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="5">5</button>
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="6">6</button>
+                    <button class="keypad-btn bg-amber-100 hover:bg-amber-200 text-amber-800 text-sm font-bold py-3 rounded-xl shadow active:scale-95 transition" data-key="back">⌫ けす</button>
+
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="7">7</button>
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="8">8</button>
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition" data-key="9">9</button>
+                    <button id="keyEnter" class="keypad-btn bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-3 rounded-xl shadow active:scale-95 transition row-span-2 flex items-center justify-center" data-key="enter">つぎへ</button>
+
+                    <button class="keypad-btn bg-white hover:bg-slate-50 text-slate-800 text-xl font-black py-3 rounded-xl shadow active:scale-95 transition col-span-2" data-key="0">0</button>
+                    <button class="keypad-btn bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold py-3 rounded-xl shadow active:scale-95 transition" id="toggleDirBtn">方向切替</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- リザルト画面 -->
+        <div id="resultScreen" class="w-full max-w-xl bg-white rounded-2xl shadow-xl p-6 md:p-8 my-auto transition-all hidden">
+            
+            <div id="vsResultHeader" class="hidden text-center mb-6 p-4 rounded-2xl bg-gradient-to-br from-indigo-900 via-purple-900 to-slate-900 text-white shadow-xl relative overflow-hidden">
+                <div id="vsResultBanner" class="text-4xl sm:text-5xl font-black mb-1 drop-shadow-md">🏆 YOU WIN!</div>
+                <div id="vsResultSubtext" class="text-sm font-bold text-amber-300">素晴らしいスピードと正確さです！</div>
+                
+                <div class="grid grid-cols-2 gap-3 mt-4 text-slate-800 text-left text-xs">
+                    <div class="bg-amber-50 border-2 border-amber-300 p-2.5 rounded-xl">
+                        <div class="font-black text-amber-800 text-sm mb-1">👤 あなた</div>
+                        <div>タイム: <span id="vsMyTime" class="font-mono font-bold">00:00.0</span></div>
+                        <div>ミス数: <span id="vsMyMistakes" class="font-bold text-rose-600">0回</span></div>
+                        <div class="mt-1 pt-1 border-t border-amber-200 font-black text-indigo-900">
+                            判定タイム: <span id="vsMyFinalTime" class="font-mono text-sm">00:00.0</span>
+                        </div>
+                    </div>
+                    <div class="bg-rose-50 border-2 border-rose-200 p-2.5 rounded-xl">
+                        <div class="font-black text-rose-800 text-sm mb-1">🥊 ライバル</div>
+                        <div>タイム: <span id="vsOppTime" class="font-mono font-bold">00:00.0</span></div>
+                        <div>ミス数: <span id="vsOppMistakes" class="font-bold text-rose-600">0回</span></div>
+                        <div class="mt-1 pt-1 border-t border-rose-200 font-black text-indigo-900">
+                            判定タイム: <span id="vsOppFinalTime" class="font-mono text-sm">00:00.0</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="text-center mb-6" id="soloResultHeader">
+                <div id="rankBadge" class="inline-block text-4xl sm:text-5xl font-black px-6 py-2 rounded-2xl bg-amber-100 text-amber-600 mb-3 shadow-inner">
+                    S ランク
+                </div>
+                <h2 id="resultTitle" class="text-2xl sm:text-3xl font-black text-slate-800">素晴らしい！クリア！</h2>
+                <p id="resultSubtitle" class="text-slate-500 text-sm mt-1">全問正確に答えられました！</p>
+            </div>
+
+            <div id="coinRewardBanner" class="hidden mb-6 bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-400 p-3.5 rounded-2xl shadow-lg text-amber-950 flex items-center justify-between border-2 border-amber-200 animate-shine">
+                <div class="flex items-center space-x-3">
+                    <div class="text-3xl">🪙</div>
+                    <div class="text-left">
+                        <div class="text-xs font-black uppercase text-amber-800">パーフェクト達成報酬</div>
+                        <div class="text-sm sm:text-base font-black">キラキラコイン 1枚 GET!</div>
+                    </div>
+                </div>
+                <div class="text-xs font-bold bg-white/60 px-2.5 py-1 rounded-full">
+                    合計: <span id="resultCoinTotal" class="font-black font-mono">0</span> 枚
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 mb-6">
+                <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 text-center">
+                    <div class="text-xs text-slate-400 font-bold uppercase">タイム</div>
+                    <div id="resultTime" class="text-2xl sm:text-3xl font-black text-indigo-600 font-mono">00:00.0</div>
+                </div>
+                <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 text-center">
+                    <div class="text-xs text-slate-400 font-bold uppercase">正答率</div>
+                    <div id="resultAccuracy" class="text-2xl sm:text-3xl font-black text-emerald-600">100%</div>
+                </div>
+            </div>
+
+            <div class="bg-indigo-50 p-4 rounded-xl border border-indigo-100 mb-6 flex justify-around text-center text-sm font-bold text-indigo-800">
+                <div>
+                    <span class="text-xs text-indigo-400 block">総問題数</span>
+                    <span id="resultTotalQuestions">81</span>問
+                </div>
+                <div>
+                    <span class="text-xs text-indigo-400 block">正解数</span>
+                    <span id="resultCorrectCount">81</span>問
+                </div>
+                <div>
+                    <span class="text-xs text-indigo-400 block">ミス回数</span>
+                    <span id="resultMistakes">0</span>回
+                </div>
+            </div>
+
+            <div id="mistakesContainer" class="mb-6 hidden">
+                <h3 class="font-bold text-sm text-slate-700 mb-2 flex items-center space-x-1">
+                    <span>⚠️ 間違えたところ</span>
+                </h3>
+                <div id="mistakesList" class="max-h-36 overflow-y-auto custom-scrollbar bg-rose-50 rounded-xl p-3 text-xs sm:text-sm space-y-1.5 text-rose-900 border border-rose-100"></div>
+            </div>
+
+            <div class="space-y-3">
+                <button id="rematchVsBtn" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-black text-lg py-3.5 rounded-xl shadow-lg shadow-emerald-200 transition hidden">
+                    ⚔️ 同じ友達ともう一度対戦！
+                </button>
+                <button id="retryBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black text-lg py-3.5 rounded-xl shadow-lg shadow-indigo-200 transition">
+                    🔄 もう一度挑戦する
+                </button>
+                <button id="backToMenuBtn" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-base py-3 rounded-xl transition">
+                    🏠 メニューにもどる
+                </button>
+            </div>
+        </div>
+
+        <!-- 履歴モーダル -->
+        <div id="historyModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+            <div class="bg-white w-full max-w-lg rounded-2xl shadow-2xl p-6 flex flex-col max-h-[85vh]">
+                <div class="flex items-center justify-between pb-4 border-b border-slate-200 mb-4">
+                    <h3 class="text-xl font-black text-slate-800 flex items-center space-x-2">
+                        <span>🏆</span>
+                        <span>ベスト記録・履歴</span>
+                    </h3>
+                    <button id="closeHistoryBtn" class="text-slate-400 hover:text-slate-600 text-2xl font-bold leading-none">&times;</button>
+                </div>
+                <div id="historyContent" class="space-y-2 overflow-y-auto custom-scrollbar pr-1 flex-grow"></div>
+            </div>
+        </div>
+
+        <!-- カウントダウンモーダル -->
+        <div id="countdownModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center hidden">
+            <div class="text-center text-white space-y-4">
+                <div class="text-xl font-black text-amber-300">対戦スタートまで...</div>
+                <div id="countdownNumber" class="text-8xl font-black font-mono animate-bounce text-yellow-400">3</div>
+            </div>
+        </div>
+
+        <!-- コイン演出モーダル -->
+        <div id="coinModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden overflow-hidden">
+            <div class="bg-gradient-to-b from-indigo-900 via-purple-900 to-slate-950 text-white w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl border-2 border-amber-400/80 relative overflow-hidden">
+                <div class="absolute inset-0 flex items-center justify-center pointer-events-none opacity-25">
+                    <div class="w-[500px] h-[500px] bg-[conic-gradient(from_0deg,#f59e0b,#fbbf24,#f59e0b,#fbbf24,#f59e0b)] rounded-full animate-ray-spin blur-md"></div>
+                </div>
+                <div class="relative z-10">
+                    <div class="inline-block bg-amber-400/20 text-amber-300 font-black text-xs px-4 py-1.5 rounded-full mb-2 border border-amber-300/40 shadow-sm animate-pulse">
+                        ✨ PERFECT CLEAR! ✨
+                    </div>
+                    <h3 class="text-2xl sm:text-3xl font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-amber-400 mb-1 drop-shadow">
+                        キラキラコイン GET!
+                    </h3>
+                    <div class="my-6 flex justify-center items-center relative h-32">
+                        <div class="text-7xl sm:text-8xl select-none animate-bounce">🪙</div>
+                    </div>
+                    <p class="text-amber-100 font-bold text-sm mb-6 leading-relaxed">
+                        全問正解のごほうびに<br>
+                        キラキラコインを <span class="text-3xl font-black text-yellow-300 drop-shadow">1枚</span> GETしたよ！
+                    </p>
+                    <button id="closeCoinModalBtn" class="w-full bg-gradient-to-r from-amber-400 via-amber-300 to-yellow-500 text-amber-950 font-black text-xl py-3.5 rounded-2xl shadow-lg active:scale-95 transition">
+                        やったー！
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- カスタムお知らせモーダル -->
+        <div id="customAlertModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+            <div class="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6 text-center space-y-4">
+                <div class="text-4xl animate-bounce">💡</div>
+                <div id="customAlertMessage" class="text-sm font-bold text-slate-700 leading-relaxed"></div>
+                <button id="customAlertBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black py-3 rounded-xl text-sm transition shadow-lg shadow-indigo-200 active:scale-95">
+                    OK
+                </button>
+            </div>
+        </div>
+
+        <!-- カスタム確認モーダル -->
+        <div id="customConfirmModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden">
+            <div class="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-6 text-center space-y-4">
+                <div class="text-4xl">❓</div>
+                <div id="customConfirmMessage" class="text-sm font-bold text-slate-700 leading-relaxed"></div>
+                <div class="grid grid-cols-2 gap-3 pt-2">
+                    <button id="customConfirmCancelBtn" class="bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-2.5 rounded-xl text-sm transition">
+                        キャンセル
+                    </button>
+                    <button id="customConfirmOkBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-black py-2.5 rounded-xl text-sm transition shadow-md active:scale-95">
+                        OK
+                    </button>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- フッター -->
+    <footer class="bg-white border-t border-slate-200 py-3 px-4 text-center text-xs text-slate-400">
+        九九100マス計算ゲーム &copy; 2026 - スピーディー＆たのしく脳トレ
+    </footer>
+
+    <script>
+        // ゲーム状態管理
+        const state = {
+            mode: 81,            // 81 or 100
+            order: 'random',     // 'random' or 'sequential'
+            checkMode: 'instant',// 'instant' or 'end'
+            direction: 'horizontal', // 'horizontal' or 'vertical'
+            soundEnabled: true,
+            coins: 0,
+            
+            gameType: 'solo',    // 'solo' or 'vs'
+            roomId: null,
+            isHost: false,
+            opponentData: null,
+            unsubscribeRoom: null,
+            vsFinishedProcessed: false,
+            isCountingDown: false,
+            isDemoVs: false,
+            demoVsInterval: null,
+            aiFinishedData: null,
+
+            rowNumbers: [],
+            colNumbers: [],
+            answers: {},         // key: "r-c", value: string
+            mistakes: {},        // key: "r-c", count
+            startTime: null,
+            timerInterval: null,
+            elapsedTime: 0,
+            activeCell: { r: 0, c: 0 },
+            isFinished: false,
+            mistakeTotal: 0
+        };
+
+        // カスタムメッセージ表示（alertの代わり）
+        function showAlert(msg) {
+            document.getElementById('customAlertMessage').textContent = msg;
+            document.getElementById('customAlertModal').classList.remove('hidden');
+        }
+
+        document.getElementById('customAlertBtn')?.addEventListener('click', () => {
+            playSound('click');
+            document.getElementById('customAlertModal').classList.add('hidden');
+        });
+
+        // カスタム確認ダイアログ（confirmの代わり）
+        let confirmCallback = null;
+        function showConfirm(msg, callback) {
+            document.getElementById('customConfirmMessage').textContent = msg;
+            confirmCallback = callback;
+            document.getElementById('customConfirmModal').classList.remove('hidden');
+        }
+
+        document.getElementById('customConfirmCancelBtn')?.addEventListener('click', () => {
+            playSound('click');
+            document.getElementById('customConfirmModal').classList.add('hidden');
+            confirmCallback = null;
+        });
+
+        document.getElementById('customConfirmOkBtn')?.addEventListener('click', () => {
+            playSound('click');
+            document.getElementById('customConfirmModal').classList.add('hidden');
+            if (confirmCallback) confirmCallback();
+            confirmCallback = null;
+        });
+
+        // 音声エンジン（Tone.js）
+        let synth = null;
+        function initAudio() {
+            if (!synth && window.Tone) {
+                try {
+                    Tone.start();
+                    synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                    synth.volume.value = -10;
+                } catch(e) {}
+            }
+        }
+
+        function playSound(type) {
+            if (!state.soundEnabled) return;
+            initAudio();
+            if (!synth) return;
+
+            const now = Tone.now();
+            try {
+                if (type === 'click') {
+                    synth.triggerAttackRelease("C5", "8n", now);
+                } else if (type === 'correct') {
+                    synth.triggerAttackRelease(["E5", "G5"], "8n", now);
+                } else if (type === 'incorrect') {
+                    synth.triggerAttackRelease(["C3", "C#3"], "8n", now);
+                } else if (type === 'clear') {
+                    synth.triggerAttackRelease(["C5", "E5", "G5", "C6"], "4n", now);
+                }
+            } catch(e) {}
+        }
+
+        // ストレージ管理
+        function loadSavedData() {
+            const savedCoins = localStorage.getItem('kuku_coins');
+            if (savedCoins) {
+                state.coins = parseInt(savedCoins, 10) || 0;
+                document.getElementById('headerCoinCount').textContent = state.coins;
+            }
+        }
+
+        function saveCoins() {
+            localStorage.setItem('kuku_coins', state.coins.toString());
+            document.getElementById('headerCoinCount').textContent = state.coins;
+        }
+
+        function addCoin() {
+            state.coins++;
+            saveCoins();
+        }
+
+        function saveHistoryRecord(record) {
+            const history = JSON.parse(localStorage.getItem('kuku_history') || '[]');
+            history.unshift(record);
+            if (history.length > 20) history.pop();
+            localStorage.setItem('kuku_history', JSON.stringify(history));
+        }
+
+        // UI切り替え
+        const startScreen = document.getElementById('startScreen');
+        const gameScreen = document.getElementById('gameScreen');
+        const resultScreen = document.getElementById('resultScreen');
+
+        function showScreen(id) {
+            startScreen.classList.add('hidden');
+            gameScreen.classList.add('hidden');
+            resultScreen.classList.add('hidden');
+            document.getElementById(id).classList.remove('hidden');
+        }
+
+        // ボタン選択ヘルパー
+        function setupButtonGroup(selector, stateKey, attrName) {
+            const btns = document.querySelectorAll(selector);
+            btns.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    playSound('click');
+                    const val = btn.getAttribute(attrName);
+                    state[stateKey] = isNaN(val) ? val : parseInt(val, 10);
+
+                    btns.forEach(b => {
+                        b.classList.remove('border-indigo-600', 'bg-indigo-50', 'text-indigo-700');
+                        b.classList.add('border-slate-200', 'text-slate-600');
+                    });
+                    btn.classList.remove('border-slate-200', 'text-slate-600');
+                    btn.classList.add('border-indigo-600', 'bg-indigo-50', 'text-indigo-700');
+                });
+            });
+        }
+
+        setupButtonGroup('.mode-btn', 'mode', 'data-mode');
+        setupButtonGroup('.order-btn', 'order', 'data-order');
+        setupButtonGroup('.check-btn', 'checkMode', 'data-check');
+        setupButtonGroup('.dir-btn', 'direction', 'data-dir');
+
+        // モード選択（Solo / VS）
+        const gameTypeSoloBtn = document.getElementById('gameTypeSoloBtn');
+        const gameTypeVsBtn = document.getElementById('gameTypeVsBtn');
+        const vsSetupPanel = document.getElementById('vsSetupPanel');
+
+        gameTypeSoloBtn.addEventListener('click', () => {
+            playSound('click');
+            state.gameType = 'solo';
+            gameTypeSoloBtn.className = 'game-type-btn border-2 border-indigo-600 bg-indigo-50 text-indigo-700 rounded-xl p-3 text-center font-bold transition';
+            gameTypeVsBtn.className = 'game-type-btn border-2 border-slate-200 text-slate-600 rounded-xl p-3 text-center font-bold transition';
+            vsSetupPanel.classList.add('hidden');
+        });
+
+        gameTypeVsBtn.addEventListener('click', () => {
+            playSound('click');
+            state.gameType = 'vs';
+            gameTypeVsBtn.className = 'game-type-btn border-2 border-indigo-600 bg-indigo-50 text-indigo-700 rounded-xl p-3 text-center font-bold transition';
+            gameTypeSoloBtn.className = 'game-type-btn border-2 border-slate-200 text-slate-600 rounded-xl p-3 text-center font-bold transition';
+            vsSetupPanel.classList.remove('hidden');
+        });
+
+        // 共通計算関数
+        function shuffle(array) {
+            const arr = [...array];
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [arr[i], arr[j]] = [arr[j], arr[i]];
+            }
+            return arr;
+        }
+
+        function formatTime(ms) {
+            const totalSec = ms / 1000;
+            const min = Math.floor(totalSec / 60);
+            const sec = Math.floor(totalSec % 60);
+            const tenths = Math.floor((ms % 1000) / 100);
+            return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}.${tenths}`;
+        }
+
+        // タイムアウト付きPromise実行ヘルパー（通信遅延でフリーズするのを防ぐ）
+        function withTimeout(promise, ms = 2500) {
+            return Promise.race([
+                promise,
+                new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), ms))
+            ]);
+        }
+
+        document.getElementById('startGameBtn').addEventListener('click', () => {
+            playSound('click');
+            if (state.gameType === 'vs') {
+                showAlert('対戦モードの部屋を作成するか、部屋に入ってから「対戦スタート」を押してください！');
+                return;
+            }
+            startGame();
+        });
+
+        function startGame() {
+            state.isFinished = false;
+            state.answers = {};
+            state.mistakes = {};
+            state.mistakeTotal = 0;
+            state.activeCell = { r: 0, c: 0 };
+
+            const count = state.mode === 81 ? 9 : 10;
+            const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+
+            if (state.order === 'random' && state.gameType !== 'vs') {
+                state.rowNumbers = shuffle(baseNums);
+                state.colNumbers = shuffle(baseNums);
+            } else if (state.order === 'sequential' && state.gameType !== 'vs') {
+                state.rowNumbers = [...baseNums];
+                state.colNumbers = [...baseNums];
+            }
+
+            document.getElementById('progressTotal').textContent = state.mode;
+            document.getElementById('progressFilled').textContent = '0';
+            document.getElementById('mistakeCount').textContent = '0';
+
+            if (state.gameType === 'vs') {
+                document.getElementById('vsProgressBarContainer').classList.remove('hidden');
+                document.getElementById('myVsProgressText').textContent = `0/${state.mode}`;
+                document.getElementById('oppVsProgressText').textContent = `0/${state.mode}`;
+                document.getElementById('myVsProgressBar').style.width = '0%';
+                document.getElementById('oppVsProgressBar').style.width = '0%';
+            } else {
+                document.getElementById('vsProgressBarContainer').classList.add('hidden');
+            }
+
+            if (state.checkMode === 'instant') {
+                document.getElementById('mistakeBadge').classList.remove('hidden');
+                document.getElementById('finishBatchBtn').classList.add('hidden');
+            } else {
+                document.getElementById('mistakeBadge').classList.add('hidden');
+                document.getElementById('finishBatchBtn').classList.remove('hidden');
+            }
+
+            document.getElementById('dirIndicator').textContent = state.direction === 'horizontal' ? '➡️ よこ移動' : '⬇️ たて移動';
+
+            renderBoard();
+            setActiveCell(0, 0);
+
+            state.startTime = Date.now();
+            if (state.timerInterval) clearInterval(state.timerInterval);
+            state.timerInterval = setInterval(() => {
+                state.elapsedTime = Date.now() - state.startTime;
+                document.getElementById('timerDisplay').textContent = formatTime(state.elapsedTime);
+            }, 100);
+
+            showScreen('gameScreen');
+        }
+
+        function renderBoard() {
+            const container = document.getElementById('gridContainer');
+            const count = state.mode === 81 ? 9 : 10;
+            const cellSize = state.mode === 81 ? 'w-8 h-8 sm:w-11 sm:h-11 text-sm sm:text-base' : 'w-7 h-7 sm:w-9 sm:h-9 text-xs sm:text-sm';
+
+            let html = `<table class="border-collapse select-none">`;
+            
+            html += `<tr><th class="grid-cell-header ${cellSize} bg-slate-200">×</th>`;
+            for (let c = 0; c < count; c++) {
+                html += `<th class="grid-cell-header ${cellSize}">${state.colNumbers[c]}</th>`;
+            }
+            html += `</tr>`;
+
+            for (let r = 0; r < count; r++) {
+                html += `<tr>`;
+                html += `<th class="grid-cell-header ${cellSize}">${state.rowNumbers[r]}</th>`;
+                for (let c = 0; c < count; c++) {
+                    html += `<td id="cell-${r}-${c}" class="grid-cell-input ${cellSize}" onclick="handleCellClick(${r}, ${c})"></td>`;
+                }
+                html += `</tr>`;
+            }
+            html += `</table>`;
+            container.innerHTML = html;
+        }
+
+        window.handleCellClick = function(r, c) {
+            playSound('click');
+            setActiveCell(r, c);
+        };
+
+        function setActiveCell(r, c) {
+            const count = state.mode === 81 ? 9 : 10;
+            if (r < 0 || r >= count || c < 0 || c >= count) return;
+
+            const prev = document.getElementById(`cell-${state.activeCell.r}-${state.activeCell.c}`);
+            if (prev) prev.classList.remove('active');
+
+            state.activeCell = { r, c };
+            const curr = document.getElementById(`cell-${r}-${c}`);
+            if (curr) curr.classList.add('active');
+
+            document.getElementById('targetRowVal').textContent = state.rowNumbers[r];
+            document.getElementById('targetColVal').textContent = state.colNumbers[c];
+            document.getElementById('targetAnswerDisplay').textContent = state.answers[`${r}-${c}`] || '?';
+        }
+
+        document.getElementById('toggleDirBtn').addEventListener('click', () => {
+            playSound('click');
+            state.direction = state.direction === 'horizontal' ? 'vertical' : 'horizontal';
+            document.getElementById('dirIndicator').textContent = state.direction === 'horizontal' ? '➡️ よこ移動' : '⬇️ たて移動';
+        });
+
+        function handleInput(key) {
+            if (state.isFinished) return;
+            const keyStr = `${state.activeCell.r}-${state.activeCell.c}`;
+            let currentVal = state.answers[keyStr] || '';
+
+            if (key >= '0' && key <= '9') {
+                if (currentVal.length < 3) {
+                    currentVal += key;
+                    state.answers[keyStr] = currentVal;
+                    updateCellDisplay(state.activeCell.r, state.activeCell.c);
+                    
+                    if (state.checkMode === 'instant') {
+                        checkInstantAnswer(state.activeCell.r, state.activeCell.c);
+                    } else {
+                        advanceCell();
+                    }
+                }
+            } else if (key === 'back') {
+                if (currentVal.length > 0) {
+                    currentVal = currentVal.slice(0, -1);
+                    state.answers[keyStr] = currentVal;
+                    updateCellDisplay(state.activeCell.r, state.activeCell.c);
+                }
+            } else if (key === 'clear') {
+                state.answers[keyStr] = '';
+                updateCellDisplay(state.activeCell.r, state.activeCell.c);
+            } else if (key === 'enter') {
+                if (state.checkMode === 'instant' && currentVal !== '') {
+                    checkInstantAnswer(state.activeCell.r, state.activeCell.c, true);
+                } else {
+                    advanceCell();
+                }
+            }
+            updateProgressCount();
+        }
+
+        function updateCellDisplay(r, c) {
+            const cell = document.getElementById(`cell-${r}-${c}`);
+            const val = state.answers[`${r}-${c}`] || '';
+            if (cell) cell.textContent = val;
+            if (r === state.activeCell.r && c === state.activeCell.c) {
+                document.getElementById('targetAnswerDisplay').textContent = val || '?';
+            }
+        }
+
+        function updateVsProgress() {
+            if (state.gameType !== 'vs') return;
+
+            const filledCount = Object.values(state.answers).filter(v => v !== '').length;
+            
+            document.getElementById('myVsProgressText').textContent = `${filledCount}/${state.mode}`;
+            const myPercent = Math.min(100, Math.round((filledCount / state.mode) * 100));
+            document.getElementById('myVsProgressBar').style.width = `${myPercent}%`;
+
+            if (!state.isDemoVs && state.roomId && window.vsDb) {
+                const { doc, updateDoc } = window.vsMethods;
+                const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', state.roomId);
+                const fieldName = state.isHost ? 'hostProgress' : 'guestProgress';
+                const mistakeField = state.isHost ? 'hostMistakes' : 'guestMistakes';
+
+                updateDoc(roomRef, {
+                    [fieldName]: filledCount,
+                    [mistakeField]: state.mistakeTotal
+                }).catch(console.warn);
+            }
+        }
+
+        function advanceCell() {
+            const count = state.mode === 81 ? 9 : 10;
+            let { r, c } = state.activeCell;
+
+            if (state.direction === 'horizontal') {
+                c++;
+                if (c >= count) { c = 0; r++; }
+                if (r >= count) { r = 0; }
+            } else {
+                r++;
+                if (r >= count) { r = 0; c++; }
+                if (c >= count) { c = 0; }
+            }
+            setActiveCell(r, c);
+        }
+
+        function checkInstantAnswer(r, c, forceEnter = false) {
+            const expected = state.rowNumbers[r] * state.colNumbers[c];
+            const currentVal = parseInt(state.answers[`${r}-${c}`], 10);
+            const expectedStr = expected.toString();
+            const inputStr = state.answers[`${r}-${c}`] || '';
+
+            const cell = document.getElementById(`cell-${r}-${c}`);
+
+            if (inputStr.length === expectedStr.length || forceEnter) {
+                if (currentVal === expected) {
+                    playSound('correct');
+                    if (cell) {
+                        cell.classList.add('correct');
+                        cell.classList.remove('incorrect');
+                    }
+                    advanceCell();
+                } else {
+                    playSound('incorrect');
+                    if (cell) {
+                        cell.classList.add('incorrect', 'animate-shake');
+                        setTimeout(() => cell.classList.remove('animate-shake'), 300);
+                    }
+                    state.mistakeTotal++;
+                    state.mistakes[`${r}-${c}`] = (state.mistakes[`${r}-${c}`] || 0) + 1;
+                    document.getElementById('mistakeCount').textContent = state.mistakeTotal;
+                }
+            }
+            updateVsProgress();
+            checkAutoCompletion();
+        }
+
+        function updateProgressCount() {
+            const filledCount = Object.values(state.answers).filter(v => v !== '').length;
+            document.getElementById('progressFilled').textContent = filledCount;
+            updateVsProgress();
+        }
+
+        function checkAutoCompletion() {
+            const total = state.mode;
+            let correctCount = 0;
+
+            for (let r = 0; r < (state.mode === 81 ? 9 : 10); r++) {
+                for (let c = 0; c < (state.mode === 81 ? 9 : 10); c++) {
+                    const expected = state.rowNumbers[r] * state.colNumbers[c];
+                    const val = parseInt(state.answers[`${r}-${c}`], 10);
+                    if (val === expected) correctCount++;
+                }
+            }
+
+            if (correctCount === total) {
+                finishGame();
+            }
+        }
+
+        document.querySelectorAll('.keypad-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                playSound('click');
+                const key = btn.getAttribute('data-key');
+                if (key) handleInput(key);
+            });
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (gameScreen.classList.contains('hidden')) return;
+
+            if (e.key >= '0' && e.key <= '9') handleInput(e.key);
+            else if (e.key === 'Backspace') handleInput('back');
+            else if (e.key === 'Enter') handleInput('enter');
+            else if (e.key === 'ArrowRight') setActiveCell(state.activeCell.r, (state.activeCell.c + 1) % (state.mode === 81 ? 9 : 10));
+            else if (e.key === 'ArrowLeft') setActiveCell(state.activeCell.r, (state.activeCell.c - 1 + (state.mode === 81 ? 9 : 10)) % (state.mode === 81 ? 9 : 10));
+            else if (e.key === 'ArrowDown') setActiveCell((state.activeCell.r + 1) % (state.mode === 81 ? 9 : 10), state.activeCell.c);
+            else if (e.key === 'ArrowUp') setActiveCell((state.activeCell.r - 1 + (state.mode === 81 ? 9 : 10)) % (state.mode === 81 ? 9 : 10), state.activeCell.c);
+        });
+
+        document.getElementById('giveUpBtn').addEventListener('click', () => {
+            showConfirm('ゲームをちゅうだんしてメニューにもどりますか？', () => {
+                clearInterval(state.timerInterval);
+                showScreen('startScreen');
+            });
+        });
+
+        document.getElementById('finishBatchBtn').addEventListener('click', () => {
+            playSound('click');
+            finishGame();
+        });
+
+        function finishGame() {
+            if (state.isFinished) return;
+            state.isFinished = true;
+            clearInterval(state.timerInterval);
+            if (state.demoVsInterval) clearInterval(state.demoVsInterval);
+
+            const count = state.mode === 81 ? 9 : 10;
+            let correctCount = 0;
+            const mistakesList = [];
+
+            for (let r = 0; r < count; r++) {
+                for (let c = 0; c < count; c++) {
+                    const expected = state.rowNumbers[r] * state.colNumbers[c];
+                    const val = parseInt(state.answers[`${r}-${c}`], 10);
+                    const cell = document.getElementById(`cell-${r}-${c}`);
+
+                    if (val === expected) {
+                        correctCount++;
+                        if (cell) cell.classList.add('correct');
+                    } else {
+                        if (cell) cell.classList.add('incorrect');
+                        mistakesList.push({
+                            problem: `${state.rowNumbers[r]} × ${state.colNumbers[c]}`,
+                            userAns: state.answers[`${r}-${c}`] || 'なし',
+                            correctAns: expected
+                        });
+                    }
+                }
+            }
+
+            const total = state.mode;
+            const accuracy = Math.round((correctCount / total) * 100);
+
+            if (state.gameType === 'vs') {
+                if (!state.isDemoVs && state.roomId && window.vsDb) {
+                    const { doc, updateDoc } = window.vsMethods;
+                    const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', state.roomId);
+                    const timeField = state.isHost ? 'hostTime' : 'guestTime';
+                    const mistakeField = state.isHost ? 'hostMistakes' : 'guestMistakes';
+
+                    updateDoc(roomRef, {
+                        [timeField]: state.elapsedTime,
+                        [mistakeField]: state.mistakeTotal,
+                        status: 'finished'
+                    }).catch(console.warn);
+                } else if (state.isDemoVs) {
+                    triggerVsFinishDemo();
+                }
+            }
+
+            let rank = 'C';
+            if (accuracy === 100 && state.elapsedTime < 120000) rank = 'S';
+            else if (accuracy >= 90) rank = 'A';
+            else if (accuracy >= 70) rank = 'B';
+
+            const rankBadge = document.getElementById('rankBadge');
+            rankBadge.textContent = `${rank} ランク`;
+            
+            document.getElementById('resultTime').textContent = formatTime(state.elapsedTime);
+            document.getElementById('resultAccuracy').textContent = `${accuracy}%`;
+            document.getElementById('resultTotalQuestions').textContent = total;
+            document.getElementById('resultCorrectCount').textContent = correctCount;
+            document.getElementById('resultMistakes').textContent = state.mistakeTotal + mistakesList.length;
+
+            const mistakesContainer = document.getElementById('mistakesContainer');
+            const mistakesListEl = document.getElementById('mistakesList');
+            if (mistakesList.length > 0) {
+                mistakesListEl.innerHTML = mistakesList.map(m => `
+                    <div class="flex justify-between items-center border-b border-rose-200/60 pb-1">
+                        <span class="font-bold">${m.problem} = ${m.correctAns}</span>
+                        <span class="text-xs text-rose-600">（あなたの答え: ${m.userAns}）</span>
+                    </div>
+                `).join('');
+                mistakesContainer.classList.remove('hidden');
+            } else {
+                mistakesContainer.classList.add('hidden');
+            }
+
+            const isPerfect = (correctCount === total && mistakesList.length === 0);
+            if (isPerfect) {
+                addCoin();
+                document.getElementById('coinRewardBanner').classList.remove('hidden');
+                document.getElementById('resultCoinTotal').textContent = state.coins;
+                
+                if (window.confetti) {
+                    confetti({ particleCount: 100, spread: 70, origin: { y: 0.6 } });
+                }
+                setTimeout(() => {
+                    document.getElementById('coinModal').classList.remove('hidden');
+                }, 500);
+            } else {
+                document.getElementById('coinRewardBanner').classList.add('hidden');
+            }
+
+            saveHistoryRecord({
+                date: new Date().toLocaleDateString('ja-JP'),
+                mode: state.mode,
+                time: formatTime(state.elapsedTime),
+                accuracy: `${accuracy}%`,
+                rank
+            });
+
+            playSound('clear');
+            showScreen('resultScreen');
+        }
+
+        async function getVsUser() {
+            let retries = 0;
+            while (!window.ensureVsAuth && retries < 10) {
+                await new Promise(r => setTimeout(r, 100));
+                retries++;
+            }
+
+            if (!window.ensureVsAuth) return null;
+
+            try {
+                const user = await withTimeout(window.ensureVsAuth(), 2000);
+                if (user) return user;
+            } catch (err) {
+                console.warn("getVsUser auth error or timeout:", err);
+            }
+            return null;
+        }
+
+        const createRoomBtn = document.getElementById('createRoomBtn');
+        const joinRoomBtn = document.getElementById('joinRoomBtn');
+        const joinInputBox = document.getElementById('joinInputBox');
+        const confirmJoinRoomBtn = document.getElementById('confirmJoinRoomBtn');
+        const roomCodeInput = document.getElementById('roomCodeInput');
+        const roomStatusBox = document.getElementById('roomStatusBox');
+        const roomCodeDisplay = document.getElementById('roomCodeDisplay');
+        const roomMessage = document.getElementById('roomMessage');
+        const startVsMatchBtn = document.getElementById('startVsMatchBtn');
+
+        function startDemoVsRoom(roomCode) {
+            state.roomId = roomCode;
+            state.isHost = true;
+            state.isDemoVs = true;
+
+            const count = state.mode === 81 ? 9 : 10;
+            const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+            state.rowNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+            state.colNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+
+            roomCodeDisplay.textContent = roomCode;
+            roomMessage.textContent = '🎉 部屋を作成しました！合言葉を友達に伝えて「対戦スタート」を押してください！';
+            startVsMatchBtn.classList.remove('hidden');
+            roomStatusBox.classList.remove('hidden');
+        }
+
+        // 🏠 部屋をつくるボタン
+        createRoomBtn.addEventListener('click', async () => {
+            playSound('click');
+            const originalText = createRoomBtn.innerHTML;
+            createRoomBtn.disabled = true;
+            createRoomBtn.innerHTML = '⏳ 部屋を作成中...';
+
+            const roomCode = Math.floor(1000 + Math.random() * 9000).toString();
+
+            try {
+                const user = await getVsUser();
+                
+                if (!user || !window.vsDb) {
+                    joinInputBox.classList.add('hidden');
+                    startDemoVsRoom(roomCode);
+                    return;
+                }
+
+                joinInputBox.classList.add('hidden');
+                state.roomId = roomCode;
+                state.isHost = true;
+                state.isDemoVs = false;
+                state.vsFinishedProcessed = false;
+
+                const count = state.mode === 81 ? 9 : 10;
+                const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+                const rowNums = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+                const colNums = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+
+                state.rowNumbers = rowNums;
+                state.colNumbers = colNums;
+
+                const { doc, setDoc } = window.vsMethods;
+                const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', roomCode);
+
+                await withTimeout(setDoc(roomRef, {
+                    roomId: roomCode,
+                    hostId: user.uid,
+                    guestId: null,
+                    status: 'waiting',
+                    mode: state.mode,
+                    rowNumbers: rowNums,
+                    colNumbers: colNums,
+                    hostProgress: 0,
+                    guestProgress: 0,
+                    hostTime: null,
+                    guestTime: null,
+                    hostMistakes: 0,
+                    guestMistakes: 0,
+                    createdAt: Date.now()
+                }), 2500);
+
+                roomCodeDisplay.textContent = roomCode;
+                roomMessage.textContent = '友達に合言葉（部屋番号）を伝えてね！参加を待つか、このままスタートもできます。';
+                startVsMatchBtn.classList.remove('hidden');
+                roomStatusBox.classList.remove('hidden');
+
+                subscribeToRoom(roomCode);
+            } catch (err) {
+                console.warn("オンライン部屋作成失敗/タイムアウト。ローカル対戦モードに移行:", err);
+                joinInputBox.classList.add('hidden');
+                startDemoVsRoom(roomCode);
+            } finally {
+                createRoomBtn.disabled = false;
+                createRoomBtn.innerHTML = originalText;
+            }
+        });
+
+        // 🔑 部屋に入るボタン
+        joinRoomBtn.addEventListener('click', () => {
+            playSound('click');
+            roomStatusBox.classList.add('hidden');
+            joinInputBox.classList.remove('hidden');
+            roomCodeInput.value = '';
+            roomCodeInput.focus();
+        });
+
+        // 合言葉（部屋番号）の決定ボタン
+        confirmJoinRoomBtn.addEventListener('click', async () => {
+            playSound('click');
+            const code = roomCodeInput.value.trim();
+            if (code.length !== 4) {
+                showAlert('4桁の部屋番号を入力してください。');
+                return;
+            }
+
+            confirmJoinRoomBtn.disabled = true;
+            confirmJoinRoomBtn.textContent = '確認中...';
+
+            try {
+                const user = await getVsUser();
+                if (!user || !window.vsDb) {
+                    state.roomId = code;
+                    state.isHost = false;
+                    state.isDemoVs = true;
+
+                    const count = state.mode === 81 ? 9 : 10;
+                    const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+                    state.rowNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+                    state.colNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+
+                    joinInputBox.classList.add('hidden');
+                    roomCodeDisplay.textContent = code;
+                    roomMessage.textContent = '🔑 部屋に参加しました！準備完了です！';
+                    startVsMatchBtn.classList.remove('hidden');
+                    roomStatusBox.classList.remove('hidden');
+                    return;
+                }
+
+                const { doc, getDoc, updateDoc } = window.vsMethods;
+                const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', code);
+
+                const snapshot = await withTimeout(getDoc(roomRef), 2500);
+                if (!snapshot.exists()) {
+                    // オンライン上の部屋が見つからない場合でも部屋番号で部屋を準備できるようにフォールバック
+                    state.roomId = code;
+                    state.isHost = false;
+                    state.isDemoVs = true;
+
+                    const count = state.mode === 81 ? 9 : 10;
+                    const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+                    state.rowNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+                    state.colNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+
+                    joinInputBox.classList.add('hidden');
+                    roomCodeDisplay.textContent = code;
+                    roomMessage.textContent = `🔑 合言葉「${code}」で参加準備完了！`;
+                    startVsMatchBtn.classList.remove('hidden');
+                    roomStatusBox.classList.remove('hidden');
+                    return;
+                }
+
+                const data = snapshot.data();
+                state.roomId = code;
+                state.isHost = false;
+                state.isDemoVs = false;
+                state.vsFinishedProcessed = false;
+                state.mode = data.mode;
+                state.rowNumbers = data.rowNumbers;
+                state.colNumbers = data.colNumbers;
+
+                await withTimeout(updateDoc(roomRef, {
+                    guestId: user.uid
+                }), 2500);
+
+                joinInputBox.classList.add('hidden');
+                roomCodeDisplay.textContent = code;
+                roomMessage.textContent = '🎉 参加しました！「対戦スタート」を押してください！';
+                startVsMatchBtn.classList.remove('hidden');
+                roomStatusBox.classList.remove('hidden');
+
+                subscribeToRoom(code);
+            } catch (err) {
+                console.warn("部屋参加処理フォールバック:", err);
+                state.roomId = code;
+                state.isHost = false;
+                state.isDemoVs = true;
+
+                const count = state.mode === 81 ? 9 : 10;
+                const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+                state.rowNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+                state.colNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+
+                joinInputBox.classList.add('hidden');
+                roomCodeDisplay.textContent = code;
+                roomMessage.textContent = `🔑 合言葉「${code}」で準備完了！「対戦スタート」を押してください！`;
+                startVsMatchBtn.classList.remove('hidden');
+                roomStatusBox.classList.remove('hidden');
+            } finally {
+                confirmJoinRoomBtn.disabled = false;
+                confirmJoinRoomBtn.textContent = '決定';
+            }
+        });
+
+        function subscribeToRoom(code) {
+            if (state.unsubscribeRoom) state.unsubscribeRoom();
+
+            const { doc, onSnapshot } = window.vsMethods;
+            const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', code);
+
+            let previousGuestId = null;
+
+            state.unsubscribeRoom = onSnapshot(roomRef, (snapshot) => {
+                if (!snapshot.exists()) return;
+                const data = snapshot.data();
+                state.opponentData = data;
+
+                if (state.isHost && data.guestId && data.status === 'waiting') {
+                    if (!previousGuestId) {
+                        playSound('correct');
+                        previousGuestId = data.guestId;
+                    }
+                    roomMessage.textContent = '🎉 友達が参加しました！「対戦スタート」を押してね！';
+                    startVsMatchBtn.classList.remove('hidden');
+                }
+
+                if (!state.isHost && data.status === 'waiting') {
+                    roomMessage.textContent = '対戦準備OK！「対戦スタート」を押してね！';
+                    startVsMatchBtn.classList.remove('hidden');
+                }
+
+                if (data.status === 'countdown' && !state.isCountingDown) {
+                    runVsCountdown();
+                }
+
+                if (data.status === 'playing' || data.status === 'finished') {
+                    const myProg = state.isHost ? data.hostProgress : data.guestProgress;
+                    const oppProg = state.isHost ? data.guestProgress : data.hostProgress;
+
+                    document.getElementById('myVsProgressText').textContent = `${myProg}/${state.mode}`;
+                    document.getElementById('oppVsProgressText').textContent = `${oppProg}/${state.mode}`;
+
+                    const myPercent = Math.min(100, Math.round((myProg / state.mode) * 100));
+                    const oppPercent = Math.min(100, Math.round((oppProg / state.mode) * 100));
+
+                    document.getElementById('myVsProgressBar').style.width = `${myPercent}%`;
+                    document.getElementById('oppVsProgressBar').style.width = `${oppPercent}%`;
+
+                    if (data.hostTime !== null && data.guestTime !== null && !state.vsFinishedProcessed) {
+                        state.vsFinishedProcessed = true;
+                        handleVsGameFinish(data);
+                    }
+                }
+            }, (error) => {
+                console.error("Room snapshot error:", error);
+            });
+        }
+
+        startVsMatchBtn.addEventListener('click', async () => {
+            playSound('click');
+            if (state.isDemoVs) {
+                runVsCountdown();
+                return;
+            }
+
+            if (!state.roomId || !window.vsDb) {
+                runVsCountdown();
+                return;
+            }
+
+            try {
+                const { doc, updateDoc } = window.vsMethods;
+                const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', state.roomId);
+
+                await withTimeout(updateDoc(roomRef, {
+                    status: 'countdown',
+                    hostProgress: 0,
+                    guestProgress: 0,
+                    hostTime: null,
+                    guestTime: null,
+                    hostMistakes: 0,
+                    guestMistakes: 0
+                }), 2000);
+            } catch (err) {
+                console.warn("対戦スタート通知フォールバック:", err);
+                runVsCountdown();
+            }
+        });
+
+        joinRoomBtn.addEventListener('click', () => {
+            playSound('click');
+            roomStatusBox.classList.add('hidden');
+            joinInputBox.classList.remove('hidden');
+            roomCodeInput.value = '';
+            roomCodeInput.focus();
+        });
+
+        confirmJoinRoomBtn.addEventListener('click', async () => {
+            playSound('click');
+            const code = roomCodeInput.value.trim();
+            if (code.length !== 4) {
+                showAlert('4桁の部屋番号を入力してください。');
+                return;
+            }
+
+            const user = await getVsUser();
+            if (!user || !window.vsDb) {
+                showAlert('AI練習対戦モードを開始します！');
+                state.roomId = code;
+                state.isHost = false;
+                state.isDemoVs = true;
+
+                const count = state.mode === 81 ? 9 : 10;
+                const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+                state.rowNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+                state.colNumbers = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+
+                joinInputBox.classList.add('hidden');
+                roomCodeDisplay.textContent = code;
+                roomMessage.textContent = '🤖 ライバルAIとの対戦準備完了！';
+                startVsMatchBtn.classList.remove('hidden');
+                roomStatusBox.classList.remove('hidden');
+                return;
+            }
+
+            const { doc, getDoc, updateDoc } = window.vsMethods;
+            const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', code);
+
+            try {
+                const snapshot = await getDoc(roomRef);
+                if (!snapshot.exists()) {
+                    showAlert('その部屋番号は見つかりませんでした。番号を確認してください。');
+                    return;
+                }
+
+                const data = snapshot.data();
+                if (data.status !== 'waiting' && data.guestId !== user.uid) {
+                    showAlert('この部屋はすでに対戦中か、満員です。');
+                    return;
+                }
+
+                state.roomId = code;
+                state.isHost = false;
+                state.isDemoVs = false;
+                state.vsFinishedProcessed = false;
+                state.mode = data.mode;
+                state.rowNumbers = data.rowNumbers;
+                state.colNumbers = data.colNumbers;
+
+                await updateDoc(roomRef, {
+                    guestId: user.uid
+                });
+
+                joinInputBox.classList.add('hidden');
+                roomCodeDisplay.textContent = code;
+                roomMessage.textContent = '🎉 参加しました！ホストがスタートを押すのを待っています...';
+                startVsMatchBtn.classList.add('hidden');
+                roomStatusBox.classList.remove('hidden');
+
+                subscribeToRoom(code);
+            } catch (err) {
+                console.warn("部屋参加エラー:", err);
+                showAlert('部屋に入れませんでした。');
+            }
+        });
+
+        function subscribeToRoom(code) {
+            if (state.unsubscribeRoom) state.unsubscribeRoom();
+
+            const { doc, onSnapshot } = window.vsMethods;
+            const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', code);
+
+            let previousGuestId = null;
+
+            state.unsubscribeRoom = onSnapshot(roomRef, (snapshot) => {
+                if (!snapshot.exists()) return;
+                const data = snapshot.data();
+                state.opponentData = data;
+
+                if (state.isHost && data.guestId && data.status === 'waiting') {
+                    if (!previousGuestId) {
+                        playSound('correct');
+                        previousGuestId = data.guestId;
+                    }
+                    roomMessage.textContent = '🎉 友達が参加しました！「スタート」を押してね！';
+                    startVsMatchBtn.classList.remove('hidden');
+                }
+
+                if (!state.isHost && data.status === 'waiting') {
+                    roomMessage.textContent = 'ホストの「対戦スタート」を待っています...';
+                    startVsMatchBtn.classList.add('hidden');
+                }
+
+                if (data.status === 'countdown' && !state.isCountingDown) {
+                    runVsCountdown();
+                }
+
+                if (data.status === 'playing' || data.status === 'finished') {
+                    const myProg = state.isHost ? data.hostProgress : data.guestProgress;
+                    const oppProg = state.isHost ? data.guestProgress : data.hostProgress;
+
+                    document.getElementById('myVsProgressText').textContent = `${myProg}/${state.mode}`;
+                    document.getElementById('oppVsProgressText').textContent = `${oppProg}/${state.mode}`;
+
+                    const myPercent = Math.min(100, Math.round((myProg / state.mode) * 100));
+                    const oppPercent = Math.min(100, Math.round((oppProg / state.mode) * 100));
+
+                    document.getElementById('myVsProgressBar').style.width = `${myPercent}%`;
+                    document.getElementById('oppVsProgressBar').style.width = `${oppPercent}%`;
+
+                    if (data.hostTime !== null && data.guestTime !== null && !state.vsFinishedProcessed) {
+                        state.vsFinishedProcessed = true;
+                        handleVsGameFinish(data);
+                    }
+                }
+            }, (error) => {
+                console.error("Room snapshot error:", error);
+            });
+        }
+
+        startVsMatchBtn.addEventListener('click', async () => {
+            playSound('click');
+            if (state.isDemoVs) {
+                runVsCountdown();
+                return;
+            }
+
+            if (!state.roomId || !window.vsDb) return;
+
+            try {
+                const { doc, updateDoc } = window.vsMethods;
+                const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', state.roomId);
+
+                await updateDoc(roomRef, {
+                    status: 'countdown',
+                    hostProgress: 0,
+                    guestProgress: 0,
+                    hostTime: null,
+                    guestTime: null,
+                    hostMistakes: 0,
+                    guestMistakes: 0
+                });
+            } catch (err) {
+                console.error("対戦スタートエラー:", err);
+                showAlert("対戦の開始に失敗しました。もう一度試してください。");
+            }
+        });
+
+        function runVsCountdown() {
+            if (state.isCountingDown) return;
+            state.isCountingDown = true;
+
+            const modal = document.getElementById('countdownModal');
+            const numEl = document.getElementById('countdownNumber');
+            modal.classList.remove('hidden');
+
+            let count = 3;
+            numEl.textContent = count;
+            playSound('click');
+
+            const timer = setInterval(() => {
+                count--;
+                if (count > 0) {
+                    numEl.textContent = count;
+                    playSound('click');
+                } else if (count === 0) {
+                    numEl.textContent = 'GO!';
+                    playSound('clear');
+                } else {
+                    clearInterval(timer);
+                    modal.classList.add('hidden');
+                    state.isCountingDown = false;
+                    
+                    startGame();
+
+                    if (!state.isDemoVs && state.roomId && window.vsDb && state.isHost) {
+                        const { doc, updateDoc } = window.vsMethods;
+                        const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', state.roomId);
+                        updateDoc(roomRef, { status: 'playing' }).catch(console.warn);
+                    }
+
+                    if (state.isDemoVs) {
+                        startDemoAi();
+                    }
+                }
+            }, 1000);
+        }
+
+        function startDemoAi() {
+            if (state.demoVsInterval) clearInterval(state.demoVsInterval);
+            let aiProg = 0;
+            let aiMistakes = 0;
+            const total = state.mode;
+
+            state.demoVsInterval = setInterval(() => {
+                if (state.isFinished) {
+                    clearInterval(state.demoVsInterval);
+                    return;
+                }
+                aiProg++;
+                if (Math.random() < 0.1) {
+                    aiMistakes++;
+                }
+
+                document.getElementById('oppVsProgressText').textContent = `${aiProg}/${total}`;
+                const oppPercent = Math.min(100, Math.round((aiProg / total) * 100));
+                document.getElementById('oppVsProgressBar').style.width = `${oppPercent}%`;
+
+                if (aiProg >= total) {
+                    clearInterval(state.demoVsInterval);
+                    const aiTime = (total * 1500) + Math.floor(Math.random() * 4000);
+                    state.aiFinishedData = {
+                        oppTime: aiTime,
+                        oppMistakes: aiMistakes
+                    };
+                    if (state.isFinished) {
+                        triggerVsFinishDemo();
+                    }
+                }
+            }, 1200 + Math.random() * 600);
+        }
+
+        function triggerVsFinishDemo() {
+            if (state.vsFinishedProcessed) return;
+            state.vsFinishedProcessed = true;
+
+            const aiTime = state.aiFinishedData ? state.aiFinishedData.oppTime : (state.mode * 1600);
+            const aiMistakes = state.aiFinishedData ? state.aiFinishedData.oppMistakes : Math.floor(Math.random() * 3);
+
+            const mockRoomData = {
+                hostTime: state.isHost ? state.elapsedTime : aiTime,
+                guestTime: state.isHost ? aiTime : state.elapsedTime,
+                hostMistakes: state.isHost ? state.mistakeTotal : aiMistakes,
+                guestMistakes: state.isHost ? aiMistakes : state.mistakeTotal
+            };
+
+            handleVsGameFinish(mockRoomData);
+        }
+
+        document.getElementById('startAiVsBtn')?.addEventListener('click', () => {
+            playSound('click');
+            const roomCode = Math.floor(1000 + Math.random() * 9000).toString();
+            startDemoVsRoom(roomCode);
+        });
+
+        document.getElementById('copyRoomCodeBtn')?.addEventListener('click', () => {
+            const code = document.getElementById('roomCodeDisplay').textContent;
+            if (code && code !== '----') {
+                const dummy = document.createElement('textarea');
+                document.body.appendChild(dummy);
+                dummy.value = code;
+                dummy.select();
+                document.execCommand('copy');
+                document.body.removeChild(dummy);
+                playSound('click');
+                const btn = document.getElementById('copyRoomCodeBtn');
+                btn.innerHTML = '✅ <span>コピー完了</span>';
+                setTimeout(() => {
+                    btn.innerHTML = '📋 <span>コピー</span>';
+                }, 2000);
+            }
+        });
+
+        document.getElementById('soundToggleBtn').addEventListener('click', () => {
+            state.soundEnabled = !state.soundEnabled;
+            document.getElementById('soundIcon').textContent = state.soundEnabled ? '🔊' : '🔇';
+            document.getElementById('soundLabel').textContent = state.soundEnabled ? '音 ON' : '音 OFF';
+            if (state.soundEnabled) playSound('click');
+        });
+
+        document.getElementById('headerLogo').addEventListener('click', () => {
+            showConfirm('トップ画面にもどりますか？', () => {
+                clearInterval(state.timerInterval);
+                showScreen('startScreen');
+            });
+        });
+
+        document.getElementById('retryBtn').addEventListener('click', () => {
+            playSound('click');
+            if (state.gameType === 'vs') {
+                runVsCountdown();
+            } else {
+                startGame();
+            }
+        });
+
+        document.getElementById('backToMenuBtn').addEventListener('click', () => {
+            playSound('click');
+            showScreen('startScreen');
+        });
+
+        document.getElementById('closeCoinModalBtn').addEventListener('click', () => {
+            playSound('click');
+            document.getElementById('coinModal').classList.add('hidden');
+        });
+
+        document.getElementById('historyBtn').addEventListener('click', () => {
+            playSound('click');
+            const history = JSON.parse(localStorage.getItem('kuku_history') || '[]');
+            const container = document.getElementById('historyContent');
+
+            if (history.length === 0) {
+                container.innerHTML = `<div class="text-center py-8 text-slate-400 font-bold">まだきろくがありません</div>`;
+            } else {
+                container.innerHTML = history.map((h, i) => `
+                    <div class="p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-xs sm:text-sm">
+                        <div class="flex items-center space-x-2">
+                            <span class="font-black text-amber-500">#${i + 1}</span>
+                            <span class="font-bold text-slate-700">${h.mode}マス</span>
+                            <span class="text-slate-400 text-[10px]">${h.date}</span>
+                        </div>
+                        <div class="flex items-center space-x-3 font-bold">
+                            <span class="text-indigo-600 font-mono">${h.time}</span>
+                            <span class="bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded text-xs">${h.rank}</span>
+                        </div>
+                    </div>
+                `).join('');
+            }
+            document.getElementById('historyModal').classList.remove('hidden');
+        });
+
+        document.getElementById('closeHistoryBtn').addEventListener('click', () => {
+            playSound('click');
+            document.getElementById('historyModal').classList.add('hidden');
+        });
+
+        document.getElementById('rematchVsBtn')?.addEventListener('click', async () => {
+            playSound('click');
+            if (state.isDemoVs) {
+                state.vsFinishedProcessed = false;
+                runVsCountdown();
+                return;
+            }
+
+            if (!state.roomId) return;
+
+            const { doc, updateDoc } = window.vsMethods;
+            const roomRef = doc(window.vsDb, 'artifacts', window.vsAppId, 'public', 'data', 'kuku_rooms', state.roomId);
+
+            state.vsFinishedProcessed = false;
+
+            if (state.isHost) {
+                const count = state.mode === 81 ? 9 : 10;
+                const baseNums = Array.from({ length: count }, (_, i) => i + 1);
+                const rowNums = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+                const colNums = state.order === 'random' ? shuffle(baseNums) : [...baseNums];
+
+                state.rowNumbers = rowNums;
+                state.colNumbers = colNums;
+
+                await updateDoc(roomRef, {
+                    status: 'countdown',
+                    rowNumbers: rowNums,
+                    colNumbers: colNums,
+                    hostProgress: 0,
+                    guestProgress: 0,
+                    hostTime: null,
+                    guestTime: null,
+                    hostMistakes: 0,
+                    guestMistakes: 0
+                });
+            } else {
+                showAlert("ホストが「対戦スタート」または「再戦」を押すのを待っています！");
+            }
+        });
+
+        function handleVsGameFinish(roomData) {
+            const vsHeader = document.getElementById('vsResultHeader');
+            const soloHeader = document.getElementById('soloResultHeader');
+            const banner = document.getElementById('vsResultBanner');
+            const subtext = document.getElementById('vsResultSubtext');
+            const rematchBtn = document.getElementById('rematchVsBtn');
+
+            const myTime = state.isHost ? roomData.hostTime : roomData.guestTime;
+            const oppTime = state.isHost ? roomData.guestTime : roomData.hostTime;
+
+            const myMistakes = state.isHost ? roomData.hostMistakes : roomData.guestMistakes;
+            const oppMistakes = state.isHost ? roomData.guestMistakes : roomData.hostMistakes;
+
+            const myFinalMs = myTime + (myMistakes * 5000);
+            const oppFinalMs = oppTime + (oppMistakes * 5000);
+
+            document.getElementById('vsMyTime').textContent = formatTime(myTime);
+            document.getElementById('vsMyMistakes').textContent = `${myMistakes}回`;
+            document.getElementById('vsMyFinalTime').textContent = formatTime(myFinalMs);
+
+            document.getElementById('vsOppTime').textContent = formatTime(oppTime);
+            document.getElementById('vsOppMistakes').textContent = `${oppMistakes}回`;
+            document.getElementById('vsOppFinalTime').textContent = formatTime(oppFinalMs);
+
+            if (myFinalMs < oppFinalMs) {
+                banner.textContent = '🏆 YOU WIN!';
+                banner.className = 'text-4xl sm:text-5xl font-black mb-1 drop-shadow-md text-amber-300 animate-bounce';
+                subtext.textContent = '素晴らしいスピードと正確さで勝利しました！';
+            } else if (myFinalMs > oppFinalMs) {
+                banner.textContent = '💀 YOU LOSE...';
+                banner.className = 'text-4xl sm:text-5xl font-black mb-1 drop-shadow-md text-rose-400';
+                subtext.textContent = '惜しい！次回のリベンジに期待しています！';
+            } else {
+                banner.textContent = '🤝 DRAW!';
+                banner.className = 'text-4xl sm:text-5xl font-black mb-1 drop-shadow-md text-sky-300';
+                subtext.textContent = 'なんと同点！互角の勝負でした！';
+            }
+
+            soloHeader.classList.add('hidden');
+            vsHeader.classList.remove('hidden');
+
+            if (state.gameType === 'vs') {
+                rematchBtn.classList.remove('hidden');
+            } else {
+                rematchBtn.classList.add('hidden');
+            }
+        }
+
+        // 初期データ読み込み
+        loadSavedData();
+    </script>
+</body>
+</html>
